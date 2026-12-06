@@ -72,6 +72,8 @@ The `migrate` service applies migrations and seeds the three plan definitions be
 SEED_DEMO=true docker compose up --build
 ```
 
+> PowerShell: run `$env:SEED_DEMO='true'; docker compose up --build` instead.
+
 Demo accounts (password `Password123!`):
 
 | Role | Email |
@@ -104,9 +106,10 @@ Requirements: Node.js 22+, PostgreSQL 16, and optionally Redis 7. On Windows, Po
 npm install
 npm run setup
 
-# 2. Create the databases (example with psql)
-createdb -U postgres flowsuite
-createdb -U postgres flowsuite_test
+# 2. Create the role and databases (example with psql; adjust if they exist)
+createuser -U postgres -P flowsuite   # set the password to flowsuite
+createdb -U postgres -O flowsuite flowsuite
+createdb -U postgres -O flowsuite flowsuite_test
 
 # 3. Configure the API
 cp .env.example api/.env
@@ -116,6 +119,7 @@ cp .env.example api/.env
 # 4. Apply the schema and seed plans/demo data
 npm run db:migrate
 SEED_DEMO=true npm run db:seed
+# PowerShell: $env:SEED_DEMO='true'; npm run db:seed
 
 # 5. Start the API and Vite dev server together
 npm run dev
@@ -157,8 +161,8 @@ The customer is created with `orgId` metadata, Checkout sessions carry `orgId` a
 The suite uses a dedicated PostgreSQL database and applies migrations + seeds plans automatically.
 
 ```bash
-# Create the test database once
-createdb -U postgres flowsuite_test
+# Create the test database once (owned by the flowsuite role)
+createdb -U postgres -O flowsuite flowsuite_test
 
 cd api
 npm test               # 24 integration tests
@@ -236,7 +240,7 @@ A 10–15 minute review path covering Section 9 of the PRD. A screenshot-based v
 2. **Four roles.** In the demo workspace, sign in as Owner, Admin, Manager, and Member. Confirm the sidebar/route guards: Billing is Owner-only; Members and Audit are Owner/Admin; Members see only assigned projects and their own tasks; a Member can change only their own task status.
 3. **Free limits.** Register a new workspace and create two projects; the third is blocked with a `PLAN_LIMIT_REACHED` message explaining the Free allowance. Invite two teammates, then confirm a third invite is blocked by the seat limit. Archive a project / revoke an invite to recover.
 4. **Upgrade.** As Owner, open Billing, choose Starter or Professional, confirm the modal, and complete the mock (or Stripe test) checkout. Verify the new plan, higher limits, invoice, audit entry, and immediate limit relief.
-5. **Audit.** Invite a teammate, change their role, remove them, and change the plan. Open Audit as Owner/Admin and verify actor, action, target, and timestamp; filter by action prefix (`member.`) and actor.
+5. **Audit.** As Owner, invite a teammate, change their role, remove them, and change the plan. Open Audit as Owner/Admin and verify actor, action, target, and timestamp; filter by action prefix (`member.`) and actor.
 6. **Ops.** `docker compose up --build` starts web, API, PostgreSQL, and Redis; `/api/health` reports healthy; `/api/docs` renders the complete API reference; `npm run test:coverage` passes the 70% threshold.
 
 ## Scripts
@@ -253,7 +257,6 @@ A 10–15 minute review path covering Section 9 of the PRD. A screenshot-based v
 | `npm run db:migrate` | Create/apply a development migration |
 | `npm run db:deploy` (in `api`) | Apply migrations in CI/production |
 | `npm run db:seed` | Seed plans; `SEED_DEMO=true` adds the demo workspace |
-| `npm run typecheck` (in `api`/`web`) | Type-check without emitting |
 
 ## License
 
