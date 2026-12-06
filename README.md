@@ -245,6 +245,7 @@ A 10–15 minute review path covering Section 9 of the PRD. A screenshot-based v
 | --- | --- |
 | `npm run dev` | Run API and web dev servers concurrently |
 | `npm run build` | Build API (`tsc`) and web (`vite build`) |
+| `npm run preview` | Serve the built web app on port 4173 with `/api` proxying |
 | `npm start` (in `api`) | Start the compiled API |
 | `npm test` | Run API integration tests |
 | `npm run test:coverage` | Run tests with V8 coverage and thresholds |

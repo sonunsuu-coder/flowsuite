@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "concurrently -n api,web -c blue,magenta \"npm --prefix api run dev\" \"npm --prefix web run dev\"",
     "build": "npm --prefix api run build && npm --prefix web run build",
+    "preview": "npm --prefix web run preview",
     "test": "npm --prefix api test",
     "test:coverage": "npm --prefix api run test:coverage",
     "typecheck": "npm --prefix api run typecheck && npm --prefix web run typecheck",
