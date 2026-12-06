@@ -1,0 +1,1365 @@
+openapi: 3.0.3
+info:
+  title: FlowSuite API
+  version: 1.0.0
+  description: |
+    REST API for the FlowSuite multi-tenant SaaS workspace core.
+
+    Every tenant-owned resource is scoped to the organization resolved from the
+    authenticated session. Send the short-lived JWT from `login`/`register` as a
+    `Bearer` token. Refresh tokens are rotated in the httpOnly `flowsuite_rt`
+    cookie (path `/api/auth`).
+
+    Role model: **OWNER** > **ADMIN** > **MANAGER** > **MEMBER**.
+    Plan limits: Free (3 seats, 2 active projects, 1,000 API requests/month),
+    Starter (10 seats, 20 projects, 10,000 requests), Professional (50 seats,
+    unlimited projects, 100,000 requests, advanced analytics).
+
+    When Stripe keys are not configured, `GET /billing` reports `mode: mock`
+    and `POST /billing/mock-upgrade` simulates a test-mode checkout.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:4000/api
+    description: Local development API
+tags:
+  - name: Health
+  - name: Auth
+  - name: Invites
+  - name: Organization
+  - name: Projects
+  - name: Tasks
+  - name: Customers
+  - name: Dashboard
+  - name: Billing
+  - name: Audit
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: flowsuite-api }
+                  version: { type: string, example: 1.0.0 }
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account and a Free-plan organization
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, orgName, email, password]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                orgName: { type: string, minLength: 2, maxLength: 80 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 72, description: Must contain a letter and a number. }
+      responses:
+        '201':
+          description: Session created
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: httpOnly `flowsuite_rt` refresh cookie.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Session created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh cookie and issue a new access token
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: New session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the refresh token and clear the cookie
+      security:
+        - refreshCookie: []
+      responses:
+        '204': { description: Signed out }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user, organization, role, and plan
+      responses:
+        '200':
+          description: Current session context
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthMe' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Request a password reset token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: Reset request accepted (same response whether the email exists)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  devToken: { type: string, description: Only when EXPOSE_DEV_TOKENS is enabled. }
+                  resetUrl: { type: string, format: uri }
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Reset a password with a single-use token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 8, maxLength: 72 }
+      responses:
+        '200':
+          description: Password reset
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /invites/{token}:
+    get:
+      tags: [Invites]
+      summary: Preview an invitation
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/InviteToken'
+      responses:
+        '200':
+          description: Invitation details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitePreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /invites/{token}/accept:
+    post:
+      tags: [Invites]
+      summary: Accept an invitation and start a session
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/InviteToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, description: Required for brand-new accounts. }
+                password: { type: string, description: Required for brand-new accounts. }
+      responses:
+        '201':
+          description: Member added and session created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /organization:
+    get:
+      tags: [Organization]
+      summary: Organization overview, usage, and counts
+      responses:
+        '200':
+          description: Organization overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Organization]
+      summary: Rename the organization (Owner or Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+      responses:
+        '200':
+          description: Updated organization
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organization: { $ref: '#/components/schemas/Organization' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Organization]
+      summary: Delete the organization (Owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmName]
+              properties:
+                confirmName: { type: string, description: Must exactly match the organization name. }
+      responses:
+        '204': { description: Organization deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /organization/members:
+    get:
+      tags: [Organization]
+      summary: List members and pending invites
+      responses:
+        '200':
+          description: Members and pending invites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  members:
+                    type: array
+                    items: { $ref: '#/components/schemas/Member' }
+                  pendingInvites:
+                    type: array
+                    items: { $ref: '#/components/schemas/Invite' }
+
+  /organization/invites:
+    post:
+      tags: [Organization]
+      summary: Invite a teammate (Owner or Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '201':
+          description: Invitation created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite: { $ref: '#/components/schemas/Invite' }
+                  inviteUrl: { type: string, format: uri }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /organization/invites/{id}:
+    delete:
+      tags: [Organization]
+      summary: Revoke a pending invitation (Owner or Admin)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Invitation revoked }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /organization/members/{userId}:
+    patch:
+      tags: [Organization]
+      summary: Change a member's role (Owner only)
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/AssignableRole' }
+      responses:
+        '200':
+          description: Updated member
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  member: { $ref: '#/components/schemas/Member' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Organization]
+      summary: Remove a member (Owner only)
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204': { description: Member removed }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /projects:
+    get:
+      tags: [Projects]
+      summary: List visible projects
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, ARCHIVED, ALL]
+            default: ACTIVE
+      responses:
+        '200':
+          description: Paginated projects
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ProjectSummary' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+    post:
+      tags: [Projects]
+      summary: Create a project (Owner, Admin, or Manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                description: { type: string, nullable: true, maxLength: 2000 }
+                dueDate: { type: string, format: date-time, nullable: true }
+                memberIds:
+                  type: array
+                  items: { type: string }
+                  maxItems: 50
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project: { $ref: '#/components/schemas/ProjectSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/PlanLimit' }
+
+  /projects/{id}:
+    get:
+      tags: [Projects]
+      summary: Get a project with tasks and linked customers
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Project detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project: { $ref: '#/components/schemas/ProjectDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Projects]
+      summary: Update a project (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                description: { type: string, nullable: true, maxLength: 2000 }
+                dueDate: { type: string, format: date-time, nullable: true }
+      responses:
+        '200':
+          description: Updated project
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project: { $ref: '#/components/schemas/ProjectSummary' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /projects/{id}/archive:
+    post:
+      tags: [Projects]
+      summary: Archive a project (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Archived project
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project: { $ref: '#/components/schemas/ProjectSummary' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /projects/{id}/restore:
+    post:
+      tags: [Projects]
+      summary: Restore an archived project (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Restored project
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project: { $ref: '#/components/schemas/ProjectSummary' }
+        '409': { $ref: '#/components/responses/PlanLimit' }
+
+  /projects/{id}/members:
+    post:
+      tags: [Projects]
+      summary: Add organization members to a project
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userIds]
+              properties:
+                userIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { type: string }
+      responses:
+        '200':
+          description: Project members
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  members:
+                    type: array
+                    items: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /projects/{id}/members/{userId}:
+    delete:
+      tags: [Projects]
+      summary: Remove a member from a project
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204': { description: Member removed from project }
+
+  /projects/{id}/tasks:
+    get:
+      tags: [Projects]
+      summary: List tasks in a project
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [TODO, IN_PROGRESS, DONE, ALL]
+            default: ALL
+        - name: assigneeId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Paginated tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Task' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Projects]
+      summary: Create a task in a project (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 2, maxLength: 160 }
+                description: { type: string, nullable: true, maxLength: 2000 }
+                priority: { $ref: '#/components/schemas/Priority' }
+                assigneeId: { type: string, nullable: true }
+                dueDate: { type: string, format: date-time, nullable: true }
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: '#/components/schemas/Task' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tasks/{id}:
+    patch:
+      tags: [Tasks]
+      summary: Update a task (Members may only change their own status)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, minLength: 2, maxLength: 160 }
+                description: { type: string, nullable: true, maxLength: 2000 }
+                priority: { $ref: '#/components/schemas/Priority' }
+                status: { $ref: '#/components/schemas/TaskStatus' }
+                assigneeId: { type: string, nullable: true }
+                dueDate: { type: string, format: date-time, nullable: true }
+      responses:
+        '200':
+          description: Updated task
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task: { $ref: '#/components/schemas/Task' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Tasks]
+      summary: Delete a task (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Task deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers:
+    get:
+      tags: [Customers]
+      summary: List customers (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, ARCHIVED, ALL]
+            default: ACTIVE
+      responses:
+        '200':
+          description: Paginated customers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Customer' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Customers]
+      summary: Create a customer (Owner, Admin, or Manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 120 }
+                email: { type: string, format: email, nullable: true }
+                company: { type: string, nullable: true, maxLength: 120 }
+                phone: { type: string, nullable: true, maxLength: 40 }
+                notes: { type: string, nullable: true, maxLength: 2000 }
+                projectIds:
+                  type: array
+                  items: { type: string }
+                  maxItems: 50
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}:
+    get:
+      tags: [Customers]
+      summary: Get a customer (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Customer detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Customers]
+      summary: Update a customer (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 2, maxLength: 120 }
+                email: { type: string, format: email, nullable: true }
+                company: { type: string, nullable: true }
+                phone: { type: string, nullable: true }
+                notes: { type: string, nullable: true }
+                projectIds:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: Updated customer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers/{id}/archive:
+    post:
+      tags: [Customers]
+      summary: Archive a customer (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Archived customer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer: { $ref: '#/components/schemas/Customer' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /customers/{id}/restore:
+    post:
+      tags: [Customers]
+      summary: Restore an archived customer (Owner, Admin, or Manager)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Restored customer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customer: { $ref: '#/components/schemas/Customer' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /dashboard:
+    get:
+      tags: [Dashboard]
+      summary: Dashboard metrics, usage, and recent activity
+      responses:
+        '200':
+          description: Dashboard payload
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+
+  /dashboard/analytics:
+    get:
+      tags: [Dashboard]
+      summary: Advanced analytics (Professional plan, Owner/Admin/Manager)
+      responses:
+        '200':
+          description: Analytics payload
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Analytics' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /billing:
+    get:
+      tags: [Billing]
+      summary: Billing overview, plans, invoices, and usage (Owner only)
+      responses:
+        '200':
+          description: Billing overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /billing/checkout:
+    post:
+      tags: [Billing]
+      summary: Create a Stripe test-mode checkout session (Owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [planKey]
+              properties:
+                planKey: { type: string, enum: [starter, professional] }
+      responses:
+        '200':
+          description: Hosted checkout URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, format: uri }
+        '400':
+          description: Stripe is not configured (mock mode)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /billing/mock-upgrade:
+    post:
+      tags: [Billing]
+      summary: Simulate a successful checkout when Stripe is not configured (Owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [planKey]
+              properties:
+                planKey: { type: string, enum: [free, starter, professional] }
+      responses:
+        '200':
+          description: Plan changed and a mock invoice recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan: { $ref: '#/components/schemas/Plan' }
+                  subscription: { $ref: '#/components/schemas/Subscription' }
+                  invoiceNumber: { type: string, example: MOCK-1796580000000 }
+                  mode: { type: string, example: mock }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /billing/webhook:
+    post:
+      tags: [Billing]
+      summary: Stripe webhook receiver (signature verified)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: Raw Stripe event payload. }
+      responses:
+        '200':
+          description: Event processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: boolean, example: true }
+        '400':
+          description: Invalid signature or payload
+
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: List audit entries (Owner or Admin)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: action
+          in: query
+          description: Prefix match, e.g. `member.` or `billing.`
+          schema: { type: string }
+        - name: actorId
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Paginated audit entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token returned by register, login, refresh, or invite acceptance.
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: flowsuite_rt
+      description: Rotating httpOnly refresh token cookie scoped to `/api/auth`.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string }
+    InviteToken:
+      name: token
+      in: path
+      required: true
+      schema: { type: string }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  responses:
+    BadRequest:
+      description: The request is invalid or expired
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Authentication is missing, expired, or invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: The role or plan does not permit this action
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found in this organization
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: The action conflicts with current state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PlanLimit:
+      description: The organization's plan limit has been reached
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Too many requests or failed sign-in attempts
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Role:
+      type: string
+      enum: [OWNER, ADMIN, MANAGER, MEMBER]
+    AssignableRole:
+      type: string
+      enum: [ADMIN, MANAGER, MEMBER]
+    TaskStatus:
+      type: string
+      enum: [TODO, IN_PROGRESS, DONE]
+    Priority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH]
+    ProjectStatus:
+      type: string
+      enum: [ACTIVE, ARCHIVED]
+    CustomerStatus:
+      type: string
+      enum: [ACTIVE, ARCHIVED]
+    SubscriptionStatus:
+      type: string
+      enum: [TRIALING, ACTIVE, PAST_DUE, CANCELLED, EXPIRED]
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: PLAN_LIMIT_REACHED }
+            message: { type: string }
+            details: { type: object, nullable: true }
+
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 20 }
+        total: { type: integer, example: 42 }
+        totalPages: { type: integer, example: 3 }
+
+    UsageMetric:
+      type: object
+      properties:
+        used: { type: integer }
+        limit: { type: integer, nullable: true }
+        percent: { type: integer, nullable: true }
+
+    Usage:
+      type: object
+      properties:
+        seats: { $ref: '#/components/schemas/UsageMetric' }
+        projects: { $ref: '#/components/schemas/UsageMetric' }
+        apiRequests: { $ref: '#/components/schemas/UsageMetric' }
+
+    Plan:
+      type: object
+      properties:
+        id: { type: string }
+        key: { type: string, example: professional }
+        name: { type: string, example: Professional }
+        priceCents: { type: integer, example: 99900 }
+        currency: { type: string, example: INR }
+        seatLimit: { type: integer, nullable: true }
+        projectLimit: { type: integer, nullable: true }
+        apiRequestLimit: { type: integer }
+        entitlements:
+          type: array
+          items: { type: string }
+          example: [ADVANCED_ANALYTICS]
+        sortOrder: { type: integer }
+
+    Subscription:
+      type: object
+      properties:
+        status: { $ref: '#/components/schemas/SubscriptionStatus' }
+        currentPeriodEnd: { type: string, format: date-time, nullable: true }
+        cancelAtPeriodEnd: { type: boolean }
+        stripeCustomerId: { type: string, nullable: true }
+
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        createdAt: { type: string, format: date-time }
+
+    Organization:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    Session:
+      type: object
+      properties:
+        accessToken: { type: string }
+        user: { $ref: '#/components/schemas/User' }
+        organization: { $ref: '#/components/schemas/Organization' }
+        role: { $ref: '#/components/schemas/Role' }
+        plan: { $ref: '#/components/schemas/Plan' }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+
+    AuthMe:
+      type: object
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        organization: { $ref: '#/components/schemas/Organization' }
+        role: { $ref: '#/components/schemas/Role' }
+        plan: { $ref: '#/components/schemas/Plan' }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+
+    Member:
+      type: object
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        joinedAt: { type: string, format: date-time }
+
+    Invite:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    InvitePreview:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        organizationName: { type: string }
+        invitedBy: { type: string }
+        hasAccount: { type: boolean }
+        expiresAt: { type: string, format: date-time }
+
+    OrganizationOverview:
+      type: object
+      properties:
+        organization: { $ref: '#/components/schemas/Organization' }
+        role: { $ref: '#/components/schemas/Role' }
+        plan: { $ref: '#/components/schemas/Plan' }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+        usage: { $ref: '#/components/schemas/Usage' }
+        counts:
+          type: object
+          properties:
+            members: { type: integer }
+            projects: { type: integer }
+            customers: { type: integer }
+
+    ProjectSummary:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        dueDate: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        archivedAt: { type: string, format: date-time, nullable: true }
+        taskCount: { type: integer }
+        doneCount: { type: integer }
+        memberCount: { type: integer }
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        createdBy: { $ref: '#/components/schemas/User' }
+
+    ProjectDetail:
+      allOf:
+        - $ref: '#/components/schemas/ProjectSummary'
+        - type: object
+          properties:
+            tasks:
+              type: array
+              items: { $ref: '#/components/schemas/Task' }
+            customers:
+              type: array
+              items: { $ref: '#/components/schemas/CustomerSummary' }
+
+    Task:
+      type: object
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        dueDate: { type: string, format: date-time, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        assignee: { $ref: '#/components/schemas/User' }
+        createdBy: { $ref: '#/components/schemas/User' }
+
+    CustomerSummary:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { $ref: '#/components/schemas/CustomerStatus' }
+
+    Customer:
+      allOf:
+        - $ref: '#/components/schemas/CustomerSummary'
+        - type: object
+          properties:
+            email: { type: string, format: email, nullable: true }
+            company: { type: string, nullable: true }
+            phone: { type: string, nullable: true }
+            notes: { type: string, nullable: true }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+            projects:
+              type: array
+              items: { $ref: '#/components/schemas/CustomerSummary' }
+
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: string }
+        action: { type: string, example: member.role_changed }
+        targetType: { type: string, example: member }
+        targetId: { type: string, nullable: true }
+        metadata: { type: object, nullable: true }
+        createdAt: { type: string, format: date-time }
+        actor: { $ref: '#/components/schemas/User' }
+
+    Dashboard:
+      type: object
+      properties:
+        plan: { $ref: '#/components/schemas/Plan' }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+        usage: { $ref: '#/components/schemas/Usage' }
+        role: { $ref: '#/components/schemas/Role' }
+        advancedAnalytics: { type: boolean }
+        counts:
+          type: object
+          properties:
+            members: { type: integer }
+            activeProjects: { type: integer }
+            customers: { type: integer }
+            tasks: { type: integer }
+            tasksDone: { type: integer }
+            tasksDueSoon: { type: integer }
+        taskBreakdown:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { $ref: '#/components/schemas/TaskStatus' }
+              count: { type: integer }
+        recentProjects:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectSummary' }
+        myTasks:
+          type: array
+          items: { $ref: '#/components/schemas/Task' }
+        recentActivity:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEntry' }
+
+    Analytics:
+      type: object
+      properties:
+        tasksByStatus:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { $ref: '#/components/schemas/TaskStatus' }
+              count: { type: integer }
+        tasksByPriority:
+          type: array
+          items:
+            type: object
+            properties:
+              priority: { $ref: '#/components/schemas/Priority' }
+              count: { type: integer }
+        projectProgress:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              done: { type: integer }
+              open: { type: integer }
+        throughput:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              completed: { type: integer }
+
+    Invoice:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string, example: MOCK-1796580000000 }
+        amountCents: { type: integer }
+        currency: { type: string }
+        status: { type: string, example: paid }
+        hostedUrl: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    BillingOverview:
+      type: object
+      properties:
+        plan: { $ref: '#/components/schemas/Plan' }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+        plans:
+          type: array
+          items: { $ref: '#/components/schemas/Plan' }
+        invoices:
+          type: array
+          items: { $ref: '#/components/schemas/Invoice' }
+        usage: { $ref: '#/components/schemas/Usage' }
+        mode:
+          type: string
+          enum: [stripe, mock]
