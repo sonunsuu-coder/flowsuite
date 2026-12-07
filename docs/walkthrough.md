@@ -132,7 +132,7 @@ Verify:
 - Docs: <http://localhost:8080/api/docs>
 - Login with a seeded account and repeat sections 3–7.
 
-If port `4000` is already used by a local dev API, set `API_PORT=4100` in `.env`; the web container still reaches the API internally on port `4000`. The API and web Dockerfiles build independently, nginx proxies `/api` to the API service, and the API waits for migrations to finish. GitHub Actions runs typechecks, the API test suite with coverage, and the web production build.
+If port `4000` is already used by a local dev API, set `API_PORT=4100` in `.env`; the web container still reaches the API internally on port `4000`. The API and web Dockerfiles build independently, nginx proxies `/api` to the API service, and the API waits for migrations to finish. The GitHub Actions workflow runs typechecks, the API test suite with coverage, and the web production build once activated.
 
 ## Acceptance criteria map
 
@@ -145,11 +145,12 @@ If port `4000` is already used by a local dev API, set `API_PORT=4100` in `.env`
 | Stripe test billing and invoices | `/billing`, mock invoice rows, `tests/billing-audit.test.ts` |
 | Audit log | `/audit`, `tests/billing-audit.test.ts` |
 | Automated tests and coverage | `npm test`, `npm run test:coverage` |
-| Deployment and API docs | `docker-compose.yml`, `/api/docs`, `.github/workflows/ci.yml` |
+| Deployment and API docs | `docker-compose.yml`, `/api/docs`, `docs/github-actions-ci.yml` |
 
 ## Notes and limitations
 
 - This repository does not bundle cloud credentials, so no public URL is included. The Compose stack is the reference deployment: it was built and smoke-tested locally with all services healthy. A managed host can run the same containers with managed PostgreSQL/Redis and a public HTTPS origin.
 - Stripe is intentionally limited to test mode. Without keys the app uses the mock billing path so the full plan-change flow remains demoable.
+- The GitHub Actions workflow is included as `docs/github-actions-ci.yml`; the token used for the initial push lacked GitHub's `workflow` scope. Copy it to `.github/workflows/ci.yml` after granting that scope to enable the pipeline.
 - The product supports one organization per user. The constraint is enforced by a unique index on `Membership.userId`.
 - The in-process API counter fallback is suitable for a single local instance; set `REDIS_URL` for multi-instance deployments.

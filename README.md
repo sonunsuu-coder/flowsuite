@@ -16,7 +16,7 @@ The application is a three-tier system: a React single-page app, a stateless Exp
 | Cache / counters | Redis 7 (optional locally) |
 | Billing | Stripe test mode, with a mock checkout fallback when keys are absent |
 | Testing | Vitest, Supertest, a dedicated PostgreSQL test database |
-| Deployment | Docker Compose, nginx reverse proxy, GitHub Actions CI |
+| Deployment | Docker Compose, nginx reverse proxy, GitHub Actions CI (workflow template) |
 
 ## Feature checklist
 
@@ -27,7 +27,7 @@ The application is a three-tier system: a React single-page app, a stateless Exp
 - **Billing** — Stripe Checkout with signed webhooks (`checkout.session.completed`, `customer.subscription.updated/deleted`, `invoice.paid`, `invoice.payment_failed`). Without Stripe keys, the same flow runs in mock mode and records invoices.
 - **Audit log** — records organization, invite, role, member, project, task, customer, and plan changes with actor, target, metadata, and timestamp. Owners and Admins can filter and paginate the log.
 - **Usage dashboard** — current plan, seats/projects/API requests used against limits, task breakdowns, recent projects, and recent activity. Advanced analytics are entitlement-gated.
-- **Documentation and operations** — OpenAPI 3 specification with Swagger UI, Docker Compose stack, health checks, CI, and this README plus an architecture note.
+- **Documentation and operations** — OpenAPI 3 specification with Swagger UI, Docker Compose stack, health checks, the GitHub Actions workflow template, and this README plus an architecture note.
 
 ## Repository layout
 
@@ -46,8 +46,10 @@ flowsuite/
 ├── docs/architecture.md Architecture note
 ├── docs/walkthrough.md  Screenshot-based review script
 ├── docker-compose.yml   Web, API, PostgreSQL, Redis, one-shot migrate/seed
-└── .github/workflows/ci.yml
+└── docs/github-actions-ci.yml  # copy to .github/workflows/ci.yml to activate CI
 ```
+
+> The CI workflow is stored at `docs/github-actions-ci.yml` because the GitHub token used for the initial push lacked the `workflow` scope. Copy it to `.github/workflows/ci.yml` (or grant that scope and move it with Git) to enable the Actions pipeline.
 
 ## Quick start with Docker
 
