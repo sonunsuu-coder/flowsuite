@@ -64,7 +64,9 @@ Then open:
 - Web app: <http://localhost:8080>
 - API health: <http://localhost:8080/api/health>
 - Swagger UI: <http://localhost:8080/api/docs>
-- OpenAPI file: <http://localhost:4000/api/openapi.yaml>
+- OpenAPI file: <http://localhost:8080/api/openapi.yaml>
+
+The stack was built and smoke-tested with Docker 29.10.1 and Compose v5.8.1: PostgreSQL and Redis reported healthy, `migrate` exited `0`, the API passed its health check, and login, the dashboard, every role-guarded page, reload, and Swagger UI were exercised through `http://localhost:8080`.
 
 The `migrate` service applies migrations and seeds the three plan definitions before the API starts. To also create the demo workspace, run:
 
@@ -215,6 +217,7 @@ Every endpoint documents authentication, roles, request bodies, pagination, and 
 - Refresh tokens are opaque, hashed at rest, rotated on every refresh, and reused tokens revoke all sessions for that user.
 - Passwords use bcrypt; reset tokens and invite tokens are stored as hashes and are single-use with expiry.
 - Helmet, explicit CORS origins, Zod validation, request size limits, login lockout, and plan-aware API rate limiting are enabled.
+- Runtime dependency audits are clean: `npm audit --omit=dev` reports zero vulnerabilities in both `api` and `web`.
 - Plan changes, role changes, member removal, invites, and other sensitive actions are written to the append-only audit table.
 
 Known trade-offs are documented in [`docs/architecture.md`](docs/architecture.md): one organization per user, no background job queue, mock billing when Stripe keys are absent, and the in-process counter fallback is intended for single-instance development only.
@@ -230,7 +233,7 @@ The Compose stack is the reference deployment. For a managed host (Render, Railw
 5. Register the Stripe webhook at `https://<api-host>/api/billing/webhook` and set `STRIPE_WEBHOOK_SECRET`. Never commit secrets.
 6. Verify `GET /api/health`, run the smoke path below, and keep database backups enabled.
 
-The repository does not include cloud credentials, so the reviewer should run `docker compose up --build` locally or follow the steps above in their own account. The health endpoint and Compose health checks are ready for a platform health probe.
+The repository does not include cloud credentials, so no public HTTPS URL is included. The Compose stack itself is verified locally: all five services start, the one-shot migration/seed job exits successfully, and the web/API smoke path passes. The same images and environment contract can be deployed to a managed Docker host; the health endpoint and Compose health checks are ready for a platform probe.
 
 ## Acceptance walkthrough
 

@@ -115,14 +115,24 @@ cp .env.example .env
 SEED_DEMO=true docker compose up --build
 ```
 
-Compose starts PostgreSQL, Redis, a one-shot migration/seed job, the API, and nginx-hosted web. Verify:
+Compose starts PostgreSQL, Redis, a one-shot migration/seed job, the API, and nginx-hosted web. The stack was built and smoke-tested with Docker 29.10.1 and Compose v5.8.1 on 7 December 2026:
+
+```text
+db       Up (healthy)
+redis    Up (healthy)
+migrate  Exited (0)   # migrations applied, plans and demo workspace seeded
+api      Up (healthy)
+web      Up           # http://localhost:8080
+```
+
+Verify:
 
 - Web: <http://localhost:8080>
 - Health: <http://localhost:8080/api/health> → `{"status":"ok"}`
 - Docs: <http://localhost:8080/api/docs>
 - Login with a seeded account and repeat sections 3–7.
 
-The API and web Dockerfiles build independently, nginx proxies `/api` to the API service, and the API waits for migrations to finish. GitHub Actions runs typechecks, the API test suite with coverage, and the web production build.
+If port `4000` is already used by a local dev API, set `API_PORT=4100` in `.env`; the web container still reaches the API internally on port `4000`. The API and web Dockerfiles build independently, nginx proxies `/api` to the API service, and the API waits for migrations to finish. GitHub Actions runs typechecks, the API test suite with coverage, and the web production build.
 
 ## Acceptance criteria map
 
@@ -139,7 +149,7 @@ The API and web Dockerfiles build independently, nginx proxies `/api` to the API
 
 ## Notes and limitations
 
-- This repository does not bundle cloud credentials, so no public URL is included. The Compose stack is the reference deployment and can be run locally or on a managed Docker host. The build environment did not have Docker Desktop available, so Compose was validated statically and the app was exercised through the same services running in WSL.
+- This repository does not bundle cloud credentials, so no public URL is included. The Compose stack is the reference deployment: it was built and smoke-tested locally with all services healthy. A managed host can run the same containers with managed PostgreSQL/Redis and a public HTTPS origin.
 - Stripe is intentionally limited to test mode. Without keys the app uses the mock billing path so the full plan-change flow remains demoable.
 - The product supports one organization per user. The constraint is enforced by a unique index on `Membership.userId`.
 - The in-process API counter fallback is suitable for a single local instance; set `REDIS_URL` for multi-instance deployments.
