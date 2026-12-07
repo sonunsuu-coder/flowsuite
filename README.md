@@ -6,7 +6,7 @@ The application is a three-tier system: a React single-page app, a stateless Exp
 
 ![FlowSuite dashboard](docs/screenshots/dashboard.jpg)
 
-[![Share FlowSuite on LinkedIn](https://img.shields.io/badge/Share%20on-LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Fsonunsuu-coder%2Fflowsuite)
+[![Share FlowSuite on LinkedIn](https://img.shields.io/badge/Share%20on-LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Fsonunsuu-coder%2Fflowsuite) [![FlowSuite on LinkedIn](https://img.shields.io/badge/Announcement-View%20post-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/feed/update/urn:li:share:7535768297162846208/)
 
 ## Stack
 
